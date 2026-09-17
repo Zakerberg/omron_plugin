@@ -1,93 +1,155 @@
 # omron_plugin
 
+Flutter bridge for the OMRON BLE Communication SDK on Android and iOS.
 
+## Supported capabilities
 
-## Getting started
+| Capability | Blood pressure | Blood glucose | Body fat | Blood oxygen |
+| --- | --- | --- | --- | --- |
+| Device model list | Yes | Yes | Yes | Yes |
+| Scan and binding | Yes | Yes | Yes, including user index | Yes |
+| Offline measurement sync | Yes | Yes | Yes | Yes |
+| Realtime monitoring | Yes | Yes | Yes | Yes |
+| Stop connection | Yes | Yes | Yes | Yes |
 
-To make it easy for you to get started with GitLab, here's a list of recommended next steps.
+The plugin also supports OMRON registration, registration cleanup, SDK status events, registration/monitoring status, and iOS offline-device deletion. `deleteOfflineDevice` throws `UnsupportedError` on Android because that vendor SDK has no corresponding public API.
 
-Already a pro? Just edit this README.md and make it your own. Want to make it easy? [Use the template at the bottom](#editing-this-readme)!
+## Install
 
-## Add your files
-
-* [Create](https://docs.gitlab.com/user/project/repository/web_editor/#create-a-file) or [upload](https://docs.gitlab.com/user/project/repository/web_editor/#upload-a-file) files
-* [Add files using the command line](https://docs.gitlab.com/topics/git/add_files/#add-files-to-a-git-repository) or push an existing Git repository with the following command:
-
+```yaml
+dependencies:
+  omron_plugin:
+    path: ../omron_plugin
 ```
-cd existing_repo
-git remote add origin https://git.ynzykj.com/app/omron_plugin.git
-git branch -M main
-git push -uf origin main
+
+The OMRON Android JAR and iOS Framework are bundled with this plugin. Do not replace them with a different vendor SDK version without rebuilding both platform bridges.
+
+## Configure at runtime
+
+Do not store the app secret in Dart source, Git, logs, or a public release configuration. Supply it only from your app's protected runtime configuration.
+
+```dart
+final omron = OmronPlugin();
+
+final registration = await omron.register(
+  OmronRegistrationConfig(
+    appKey: appKey,
+    appSecret: appSecret,
+    thirdUserId: currentUserId,
+    license: license,
+  ),
+);
+
+if (!registration.registered) {
+  throw StateError('OMRON registration failed: ${registration.status}');
+}
 ```
 
-## Integrate with your tools
+The native bridge derives `packageName` from Android `applicationId` and iOS `Bundle Identifier`. Both values must exactly match the application registered on the OMRON Open Platform. `thirdUserId` must be a stable, unique identifier for the signed-in app user. `license` is optional only when the OMRON platform configuration permits it.
 
-* [Set up project integrations](https://git.ynzykj.com/app/omron_plugin/-/settings/integrations)
+## Device workflow
 
-## Collaborate with your team
+Subscribe to events before starting an operation. Every async event carries an `operationId`, event `type`, optional device `category`, and payload.
 
-* [Invite team members and collaborators](https://docs.gitlab.com/user/project/members/)
-* [Create a new merge request](https://docs.gitlab.com/user/project/merge_requests/creating_merge_requests/)
-* [Automatically close issues from merge requests](https://docs.gitlab.com/user/project/issues/managing_issues/#closing-issues-automatically)
-* [Enable merge request approvals](https://docs.gitlab.com/user/project/merge_requests/approvals/)
-* [Set auto-merge](https://docs.gitlab.com/user/project/merge_requests/auto_merge/)
+```dart
+final events = omron.events.listen((event) async {
+  switch (event.type) {
+    case 'deviceDiscovered':
+      final device = event.device!;
+      await omron.bind(
+        device: device,
+        bodyProfile: device.category == OmronDeviceCategory.bodyFat
+            ? OmronBodyProfile(
+                birthday: DateTime(1990, 1, 1),
+                heightCentimeters: 170,
+                isMale: true,
+              )
+            : null,
+      );
+    case 'bodyFatUserIndexRequested':
+      await omron.completeBodyFatBinding(1);
+    case 'measurementData':
+      final records = event.payload['data'];
+      // Persist records in the app.
+  }
+});
 
-## Test and Deploy
+await omron.startBindingScan(
+  category: OmronDeviceCategory.bloodPressure,
+);
+```
 
-Use the built-in continuous integration in GitLab.
+For general discovery, call `startDeviceScan`. On iOS, blood-glucose binding must use a device returned by the current general scan because the OMRON SDK requires the live `CBPeripheral` instance.
 
-* [Get started with GitLab CI/CD](https://docs.gitlab.com/ci/quick_start/)
-* [Analyze your code for known vulnerabilities with Static Application Security Testing (SAST)](https://docs.gitlab.com/user/application_security/sast/)
-* [Deploy to Kubernetes, Amazon EC2, or Amazon ECS using Auto Deploy](https://docs.gitlab.com/topics/autodevops/requirements/)
-* [Use pull-based deployments for improved Kubernetes management](https://docs.gitlab.com/user/clusters/agent/)
-* [Set up protected environments](https://docs.gitlab.com/ci/environments/protected_environments/)
+Use saved `OmronDevice` values for synchronization and monitoring:
 
-***
+```dart
+await omron.syncDevices(
+  devices: [savedDevice],
+  bodyProfile: savedDevice.category == OmronDeviceCategory.bodyFat
+      ? bodyProfile
+      : null,
+);
 
-# Editing this README
+await omron.startMonitoring(
+  devices: [savedDevice],
+  bodyProfile: savedDevice.category == OmronDeviceCategory.bodyFat
+      ? bodyProfile
+      : null,
+);
+```
 
-When you're ready to make this README your own, just edit this file and use the handy template below (or feel free to structure it however you want - this is just a starting point!). Thanks to [makeareadme.com](https://www.makeareadme.com/) for this template.
+Synchronization is processed sequentially because the OMRON SDK owns a global Bluetooth scan. Start only one scan, bind, or synchronization operation at a time. Monitoring accepts devices from exactly one device category. Use `stopScan`, `stopConnection`, and `stopMonitoring` to cancel the applicable operation.
 
-## Suggestions for a good README
+## Event types and data
 
-Every project is different, so consider which of these sections apply to yours. The sections used in the template are suggestions for most open source projects. Also keep in mind that while a README can be too long and detailed, too long is better than too short. If you think your README is too long, consider utilizing another form of documentation rather than cutting out information.
+- `deviceDiscovered`, `syncDeviceFound`, `deviceBound`
+- `bindingProgress`, `bodyFatUserIndexRequested`
+- `measurementData`
+- `sdkStatus`, `operationStarted`, `operationCompleted`, `error`, `registrationFailed`
 
-## Name
-Choose a self-explaining name for your project.
+Measurement payloads are maps containing the vendor data fields. Blood-pressure records include systolic/diastolic pressure, pulse, irregular heartbeat, body movement, cuff wrap, AFib flags, user slot, and time. Blood-glucose records include sequence, time, value, unit, and meal. Body-fat records include weight, BMI, fat rate, skeletal muscle, visceral fat, basal metabolism, body age, and user index. Blood-oxygen records include oxygen saturation and pulse.
 
-## Description
-Let people know what your project can do specifically. Provide context and add a link to any reference visitors might be unfamiliar with. A list of Features or a Background subsection can also be added here. If there are alternatives to your project, this is a good place to list differentiating factors.
+## Host configuration
 
-## Badges
-On some READMEs, you may see small images that convey metadata, such as whether or not all the tests are passing for the project. You can use Shields to add some to your README. Many services also have instructions for adding a badge.
+### Android
 
-## Visuals
-Depending on what you are making, it can be a good idea to include screenshots or even a video (you'll frequently see GIFs rather than actual videos). Tools like ttygif can help, but check out Asciinema for a more sophisticated method.
+The plugin manifest declares the OMRON networking and Bluetooth permissions. The host app must request runtime permission before scanning:
 
-## Installation
-Within a particular ecosystem, there may be a common way of installing things, such as using Yarn, NuGet, or Homebrew. However, consider the possibility that whoever is reading your README is a novice and would like more guidance. Listing specific steps helps remove ambiguity and gets people to using your project as quickly as possible. If it only runs in a specific context like a particular programming language version or operating system or has dependencies that have to be installed manually, also add a Requirements subsection.
+- Android 12+: `BLUETOOTH_SCAN` and `BLUETOOTH_CONNECT`
+- Android 11 and lower: location permission required for BLE scan
 
-## Usage
-Use examples liberally, and show the expected output if you can. It's helpful to have inline the smallest example of usage that you can demonstrate, while providing links to more sophisticated examples if they are too long to reasonably include in the README.
+The plugin has `minSdk 24` and compiles with Android SDK 36. The bundled vendor SDK itself was distributed with a lower minimum SDK, but this plugin follows the current Flutter Android template baseline.
 
-## Support
-Tell people where they can go to for help. It can be any combination of an issue tracker, a chat room, an email address, etc.
+### iOS
 
-## Roadmap
-If you have ideas for releases in the future, it is a good idea to list them in the README.
+Add these entries to the consuming app's `Info.plist`:
 
-## Contributing
-State if you are open to contributions and what your requirements are for accepting them.
+```xml
+<key>NSBluetoothAlwaysUsageDescription</key>
+<string>Bluetooth is used to connect OMRON health devices.</string>
+<key>NSBluetoothPeripheralUsageDescription</key>
+<string>Bluetooth is used to connect OMRON health devices.</string>
+```
 
-For people who want to make changes to your project, it's helpful to have some documentation on how to get started. Perhaps there is a script that they should run or some environment variables that they need to set. Make these steps explicit. These instructions could also be useful to your future self.
+The bundled `OMRONLib.framework` is arm64 device-only. Use a physical iPhone or iPad for OMRON BLE integration; iOS Simulator builds are not supported by this vendor binary. The plugin deployment target is iOS 15.
 
-You can also document commands to lint the code or run tests. These steps help to ensure high code quality and reduce the likelihood that the changes inadvertently break something. Having instructions for running tests is especially helpful if it requires external setup, such as starting a Selenium server for testing in a browser.
+## Platform differences
 
-## Authors and acknowledgment
-Show your appreciation to those who have contributed to the project.
+- Android offers Bluetooth state and cleanup registration, but no public OMRON API for offline-device deletion, device fingerprint, or sync-state query.
+- iOS provides offline-device deletion, `getDeviceFingerprint()`, and SDK sync state. Its `bluetoothEnabled` status is `null` because the vendor framework exposes no synchronous Bluetooth-state API.
+- A body-fat bind may emit `bodyFatUserIndexRequested`. Call `completeBodyFatBinding` with the selected positive user index to continue.
+- The plugin does not manage your app's persistent device list or health-data storage. Persist `OmronDevice` and received measurement payloads in the host app.
 
-## License
-For open source projects, say how it is licensed.
+## Validation
 
-## Project status
-If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
+Run:
+
+```bash
+flutter analyze
+flutter test
+flutter build aar
+cd example && flutter build ios --no-codesign
+```
+
+Hardware validation still requires a platform-registered build, granted Bluetooth permission, a network connection for registration, and each OMRON device type used by the app.
