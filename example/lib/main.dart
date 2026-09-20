@@ -48,6 +48,13 @@ class _OmronTestPageState extends State<OmronTestPage> {
       '4b86a4ea1d29d49303128f16cb88ab749e8d95ca6ee08b5ee1195dbc5b594470';
   static const _license = String.fromEnvironment('OMRON_LICENSE');
 
+  // 体脂仪绑定时由 OMRON SDK 要求提供这些资料；联调默认使用测试资料。
+  static final _bodyProfile = OmronBodyProfile(
+    birthday: DateTime(1990, 1, 1),
+    heightCentimeters: 170,
+    isMale: true,
+  );
+
   String get _appKey =>
       defaultTargetPlatform == TargetPlatform.iOS ? _iosAppKey : _androidAppKey;
 
@@ -84,6 +91,15 @@ class _OmronTestPageState extends State<OmronTestPage> {
         _boundDevice = event.device;
         _busy = false;
         _status = '已绑定';
+      }
+      if (event.type == 'bodyFatUserIndexRequested') {
+        _status = '正在绑定体脂仪用户 1';
+        // 示例页默认选择体脂仪的用户 1；正式产品建议改成用户选择 UI。
+        unawaited(
+          plugin.completeBodyFatBinding(1).catchError((error) {
+            _showError('$error');
+          }),
+        );
       }
       if (event.type == 'measurementData') {
         final data = event.payload['data'];
@@ -159,7 +175,12 @@ class _OmronTestPageState extends State<OmronTestPage> {
         _busy = true;
         _status = '正在绑定 ${device.name}';
       });
-      await plugin.bind(device: device);
+      await plugin.bind(
+        device: device,
+        bodyProfile: _category == OmronDeviceCategory.bodyFat
+            ? _bodyProfile
+            : null,
+      );
     } on PlatformException catch (error) {
       _showError('${error.code}: ${error.message}');
     }
@@ -176,7 +197,12 @@ class _OmronTestPageState extends State<OmronTestPage> {
         _busy = true;
         _status = '正在同步历史测量数据';
       });
-      await plugin.syncDevices(devices: [device]);
+      await plugin.syncDevices(
+        devices: [device],
+        bodyProfile: _category == OmronDeviceCategory.bodyFat
+            ? _bodyProfile
+            : null,
+      );
     } on PlatformException catch (error) {
       _showError('${error.code}: ${error.message}');
     }
@@ -287,6 +313,14 @@ class _OmronTestPageState extends State<OmronTestPage> {
               DropdownMenuItem(
                 value: OmronDeviceCategory.bloodGlucose,
                 child: Text('血糖仪'),
+              ),
+              DropdownMenuItem(
+                value: OmronDeviceCategory.bodyFat,
+                child: Text('体脂仪（HBF-219T / HBF-229T）'),
+              ),
+              DropdownMenuItem(
+                value: OmronDeviceCategory.bloodOxygen,
+                child: Text('血氧仪（HPO-201T）'),
               ),
             ],
             onChanged: _busy
