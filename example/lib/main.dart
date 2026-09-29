@@ -160,10 +160,24 @@ class _OmronTestPageState extends State<OmronTestPage> {
         _foundDevices.clear();
         _status = '正在搜索设备';
       });
-      await plugin.startBindingScan(
-        category: _category,
-        timeout: const Duration(seconds: 60),
-      );
+      // iOS 血糖仪绑定必须使用普通扫描，以保留 SDK 回调里的 CBPeripheral。
+      // 绑定扫描只返回设备信息，后续 bindBgDevice 会拿不到外设对象。
+      if (defaultTargetPlatform == TargetPlatform.iOS &&
+          _category == OmronDeviceCategory.bloodGlucose) {
+        if (_supportedTypes.isEmpty) {
+          throw StateError('请先注册 SDK 并获取血糖仪支持型号。');
+        }
+        await plugin.startDeviceScan(
+          category: _category,
+          deviceType: _supportedTypes.first,
+          timeout: const Duration(seconds: 60),
+        );
+      } else {
+        await plugin.startBindingScan(
+          category: _category,
+          timeout: const Duration(seconds: 60),
+        );
+      }
     } on PlatformException catch (error) {
       _showError('${error.code}: ${error.message}');
     }
@@ -171,6 +185,8 @@ class _OmronTestPageState extends State<OmronTestPage> {
 
   Future<void> _bind(OmronDevice device) async {
     try {
+      // 结束发现扫描后再进入绑定连接，避免 OMRON iOS SDK 的全局蓝牙流程重入。
+      await plugin.stopScan();
       setState(() {
         _busy = true;
         _status = '正在绑定 ${device.name}';

@@ -17,6 +17,7 @@ public class OmronPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
   private var activeMonitoringOperation: String?
   private var activeSync: SyncSession?
   private var pendingBodyFatIndex: OMRONBFAppendUserIndexDelegate?
+  private var bindingTimeoutWorkItem: DispatchWorkItem?
 
   public override init() {
     super.init()
@@ -212,8 +213,31 @@ public class OmronPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     let request = try deviceRequest(try requiredMap(arguments, "device"))
     let profile = try bodyProfile(arguments["bodyProfile"])
     let operationId = UUID().uuidString
+
+    // OMRON SDK owns one global BLE scan/connection flow. Always stop discovery
+    // before starting a binding connection, especially on iOS blood glucose.
+    if activeScanOperation != nil {
+      library.stopScanAllDevices()
+      library.stopScanBindDevices()
+      activeScanOperation = nil
+    }
+
     activeBindingOperation = operationId
     emit("operationStarted", operationId: operationId, category: request.category)
+
+    let timeout = DispatchWorkItem { [weak self] in
+      guard let self, self.activeBindingOperation == operationId else { return }
+      self.library.stopConnect { _ in }
+      self.emit(
+        "error",
+        operationId: operationId,
+        category: request.category,
+        payload: ["code": "timeout", "message": "设备绑定超过 60 秒未完成"]
+      )
+      self.finishBinding(operationId)
+    }
+    bindingTimeoutWorkItem = timeout
+    DispatchQueue.main.asyncAfter(deadline: .now() + 60, execute: timeout)
 
     switch request.category {
     case 1:
@@ -614,6 +638,8 @@ public class OmronPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
 
   private func finishBinding(_ operationId: String) {
     guard activeBindingOperation == operationId else { return }
+    bindingTimeoutWorkItem?.cancel()
+    bindingTimeoutWorkItem = nil
     emit("operationCompleted", operationId: operationId)
     activeBindingOperation = nil
     pendingBodyFatIndex = nil
