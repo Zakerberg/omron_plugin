@@ -229,10 +229,11 @@ class OmronPlugin {
     required OmronDevice device,
     OmronBodyProfile? bodyProfile,
   }) {
-    return _startOperation('bindDevice', {
-      'device': device.toMap(),
-      'bodyProfile': bodyProfile?.toMap(),
-    });
+    final arguments = <String, Object?>{'device': device.toMap()};
+    if (bodyProfile != null) {
+      arguments['bodyProfile'] = bodyProfile.toMap();
+    }
+    return _startOperation('bindDevice', arguments);
   }
 
   Future<void> completeBodyFatBinding(int userIndex) {
@@ -252,11 +253,14 @@ class OmronPlugin {
     if (devices.isEmpty) {
       throw ArgumentError.value(devices, 'devices', 'Must not be empty.');
     }
-    return _startOperation('syncDevices', {
+    final arguments = <String, Object?>{
       'devices': devices.map((device) => device.toMap()).toList(),
-      'bodyProfile': bodyProfile?.toMap(),
       'timeoutSeconds': timeout.inSeconds,
-    });
+    };
+    if (bodyProfile != null) {
+      arguments['bodyProfile'] = bodyProfile.toMap();
+    }
+    return _startOperation('syncDevices', arguments);
   }
 
   Future<String> startMonitoring({
@@ -266,10 +270,13 @@ class OmronPlugin {
     if (devices.isEmpty) {
       throw ArgumentError.value(devices, 'devices', 'Must not be empty.');
     }
-    return _startOperation('startMonitoring', {
+    final arguments = <String, Object?>{
       'devices': devices.map((device) => device.toMap()).toList(),
-      'bodyProfile': bodyProfile?.toMap(),
-    });
+    };
+    if (bodyProfile != null) {
+      arguments['bodyProfile'] = bodyProfile.toMap();
+    }
+    return _startOperation('startMonitoring', arguments);
   }
 
   Future<void> stopMonitoring() {

@@ -718,6 +718,9 @@ public class OmronPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
 
   private func bodyProfile(_ value: Any?) throws -> BodyProfile? {
     guard let value else { return nil }
+    // A null Dart value can arrive through StandardMessageCodec as NSNull.
+    // Treat it as an omitted optional profile, not as a map to decode.
+    if value is NSNull { return nil }
     let map = try mapValue(value)
     let birthday = try requiredString(map, "birthday")
     guard let height = map["heightCentimeters"] as? NSNumber else {
