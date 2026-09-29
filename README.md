@@ -137,7 +137,7 @@ The bundled `OMRONLib.framework` is arm64 device-only. Use a physical iPhone or 
 ## Platform differences
 
 - Android offers Bluetooth state and cleanup registration, but no public OMRON API for offline-device deletion, device fingerprint, or sync-state query.
-- iOS provides offline-device deletion, `getDeviceFingerprint()`, and SDK sync state. Its `bluetoothEnabled` status is `null` because the vendor framework exposes no synchronous Bluetooth-state API.
+- iOS provides offline-device deletion and `getDeviceFingerprint()`. Its `bluetoothEnabled` status is `null` because the vendor framework exposes no synchronous Bluetooth-state API; `getStatus()` reports plugin-owned monitoring/sync operation state without calling the vendor framework's unsafe synchronous status selectors.
 - A body-fat bind may emit `bodyFatUserIndexRequested`. Call `completeBodyFatBinding` with the selected positive user index to continue.
 - The plugin does not manage your app's persistent device list or health-data storage. Persist `OmronDevice` and received measurement payloads in the host app.
 

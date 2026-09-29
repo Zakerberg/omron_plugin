@@ -103,11 +103,16 @@ public class OmronPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
         library.deleteDevice(byUnlineNetList: identifier)
         result(nil)
       case "getStatus":
+        // Do not call OMRONLib.isSyncing()/isMonitoring() here. The bundled
+        // framework exposes these selectors, but this SDK build can crash
+        // inside isSyncing() (EXC_BAD_ACCESS) while a BLE operation is active.
+        // The plugin already owns the operation state, so report that state
+        // instead of querying the unsafe vendor implementation.
         result([
           "registered": library.isRegistered(),
           "bluetoothEnabled": NSNull(),
-          "monitoring": library.isMonitoring(),
-          "syncing": library.isSyncing(),
+          "monitoring": activeMonitoringOperation != nil,
+          "syncing": activeSync != nil,
         ])
       case "getCapabilities":
         result([
