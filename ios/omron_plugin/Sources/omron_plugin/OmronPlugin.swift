@@ -846,10 +846,40 @@ public class OmronPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
   }
 
   private func mapValue(_ value: Any) throws -> [String: Any] {
-    guard let value = value as? [String: Any] else {
-      throw PluginError("invalid_arguments", "Expected a map.")
+    if let value = value as? [String: Any] {
+      return value
     }
-    return value
+
+    // Flutter's iOS StandardMessageCodec may bridge nested Dart maps as
+    // NSDictionary or [AnyHashable: Any] instead of [String: Any]. Normalize
+    // both forms before parsing device/body-profile arguments.
+    if let value = value as? [AnyHashable: Any] {
+      return try normalizeMap(value)
+    }
+
+    if let value = value as? NSDictionary {
+      var bridged: [AnyHashable: Any] = [:]
+      for (key, item) in value {
+        guard let key = key as? AnyHashable else {
+          throw PluginError("invalid_arguments", "Map keys must be hashable.")
+        }
+        bridged[key] = item
+      }
+      return try normalizeMap(bridged)
+    }
+
+    throw PluginError("invalid_arguments", "Expected a map.")
+  }
+
+  private func normalizeMap(_ value: [AnyHashable: Any]) throws -> [String: Any] {
+    var result: [String: Any] = [:]
+    for (key, item) in value {
+      guard let key = key as? String else {
+        throw PluginError("invalid_arguments", "Map keys must be strings.")
+      }
+      result[key] = item
+    }
+    return result
   }
 
   private func requiredMap(_ arguments: [String: Any], _ key: String) throws -> [String: Any] {
@@ -860,10 +890,13 @@ public class OmronPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
   }
 
   private func requiredList(_ arguments: [String: Any], _ key: String) throws -> [Any] {
-    guard let values = arguments[key] as? [Any] else {
-      throw PluginError("invalid_arguments", "\(key) is required.")
+    if let values = arguments[key] as? [Any] {
+      return values
     }
-    return values
+    if let values = arguments[key] as? NSArray {
+      return values.map { $0 }
+    }
+    throw PluginError("invalid_arguments", "\(key) is required.")
   }
 
   private func requiredString(_ arguments: [String: Any], _ key: String) throws -> String {
